@@ -2,7 +2,7 @@
 // When you change the rules here, also change CHARTER_VERSION in config.js.
 window.LIGHTHOUSE_CHARTER_HTML = [
   "<h3>The Lighthouse Fund Charter</h3>",
-  '<p class="charter-meta">AFSA, Macquarie University. Version 2026-11.</p>',
+  '<p class="charter-meta">AFSA, Macquarie University. Version 2026-12.</p>',
 
   "<h4>1. Purpose</h4>",
   "<p>The Lighthouse Fund is a simulated portfolio of ASX shares run by AFSA at Macquarie University. It starts with A$100,000 of notional capital. No real money is invested. The fund exists to give members hands-on investment experience and to build a clean track record that could one day support a real-money student fund.</p>",
@@ -39,10 +39,28 @@ window.LIGHTHOUSE_CHARTER_HTML = [
   "<li>Every trade is recorded permanently with the name of the person who placed it and the time. Trades cannot be edited or deleted. A mistake is corrected with a new trade.</li>",
   "</ul>",
 
-  "<h4>6. The annual competition</h4>",
+  "<h4>6. Selling discipline</h4>",
+  "<p>Falls are measured from the average price the fund paid for a holding and checked every trading day. The index ETF is exempt.</p>",
+  "<ul>",
+  "<li><strong>Down 7%: formal review.</strong> The Analyst covering the stock re-presents the case to the Fund Manager within 5 trading days, recommending hold, sell half or sell all. If no case is made in that time, half the holding is sold.</li>",
+  "<li><strong>Down 12%: stop-loss.</strong> The holding is sold in full, unless the Fund Manager and the Investment Committee agree to keep it on a rewritten case. This can happen only once for each holding.</li>",
+  "<li><strong>Thesis break.</strong> If the reason for owning a stock no longer holds, for example a profit downgrade, a failed strategy or the loss of key management, it is reviewed straight away, whatever the price.</li>",
+  "<li><strong>Price target reached.</strong> The holding is sold, trimmed back to the amount first invested, or kept with a new target and a fresh written case.</li>",
+  "<li><strong>No averaging down.</strong> Buying more of a stock that has fallen needs a new written case and approval.</li>",
+  "</ul>",
+
+  "<h4>7. Trading ethos</h4>",
+  "<ul>",
+  "<li><strong>Thesis first.</strong> Every holding has a written thesis, a price target and a sell trigger before it is bought.</li>",
+  "<li><strong>Process over outcome.</strong> Decisions are judged by the research behind them, not by one good or bad month.</li>",
+  "<li><strong>Relative, not just absolute.</strong> Every review compares the stock with the S&amp;P/ASX 300 over the same period.</li>",
+  "<li><strong>Write it down.</strong> Every buy, sell and review is recorded with its reasons, including the ones that go wrong.</li>",
+  "</ul>",
+
+  "<h4>8. The annual competition</h4>",
   "<p>The fund is built through one stock pitch competition a year, held in Semester 2. In the first year the top three pitches are bought at A$15,000 each, and the winning team may run the active sleeve until the next final. Teams whose pitch is bought keep covering that stock while the fund holds it. The competition rulebook sets the detail each year.</p>",
 
-  "<h4>7. Conduct</h4>",
+  "<h4>9. Conduct</h4>",
   "<ul>",
   "<li>Act honestly and in the interests of the fund and of AFSA.</li>",
   "<li>Tell the Fund Manager about any conflict of interest, including shares you own in a company the fund holds or is considering.</li>",
@@ -52,16 +70,16 @@ window.LIGHTHOUSE_CHARTER_HTML = [
   "<li>Treat other members with respect and follow Macquarie University's student code of conduct.</li>",
   "</ul>",
 
-  "<h4>8. Records and privacy</h4>",
+  "<h4>10. Records and privacy</h4>",
   "<p>The trade history is public. The Fund Manager can see each member's name, email address, role and the date they agreed to this charter. Your details are used only to run the fund. You can ask the Fund Manager to remove your account at any time. Trades you placed stay on the record under your name.</p>",
 
-  "<h4>9. Breaches</h4>",
+  "<h4>11. Breaches</h4>",
   "<p>The Fund Manager may suspend or remove the access of any member who breaches this charter. Serious matters may be referred to the AFSA executive.</p>",
 
-  "<h4>10. Changes to this charter</h4>",
+  "<h4>12. Changes to this charter</h4>",
   "<p>The Fund Manager may update this charter with the approval of the AFSA executive. Members are asked to agree again when the rules change in a way that affects them.</p>",
 
-  "<h4>11. Agreement</h4>",
+  "<h4>13. Agreement</h4>",
   "<p>By ticking the box below, I confirm that I have read this charter and agree to follow it, and that I understand the fund is simulated and nothing in it is financial advice.</p>",
   '<p class="charter-meta">Questions: secretary.muafs@gmail.com</p>'
 ].join("");

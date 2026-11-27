@@ -9,7 +9,8 @@ window.LIGHTHOUSE_CONFIG = {
   PRICES_CSV_URL: "https://docs.google.com/spreadsheets/d/13SfuLb3d5nv2o2-GCNQIRsD1OU-pD1rG4j0TeGA5xNg/gviz/tq?tqx=out:csv&headers=1&sheet=Feed",
 
   FUND_NAME: "AFSA Lighthouse Fund",
-  CHARTER_VERSION: "2026-11", // change this when the charter in js/charter.js changes
+  CHARTER_VERSION: "2026-12", // change this when the charter in js/charter.js changes
+  CHARTER_REAGREE: true, // members who agreed to an older version are asked to agree again
   STARTING_CAPITAL: 100000,
   INCEPTION_DATE: "2027-07-01",
   ETF_CODE: "VAS",
@@ -18,6 +19,8 @@ window.LIGHTHOUSE_CONFIG = {
   ENFORCE_EXCLUSIONS: false, // true blocks stocks flagged "excluded" in the feed (the ten largest)
   COMPANY_INFO_URL: "https://www.marketindex.com.au/asx/{code}", // {code} is replaced in lower case
   MAX_STOCK_WEIGHT: 0.15,
+  REVIEW_DROP: 0.07, // a holding down this much from its average cost needs a formal review (charter section 6)
+  STOP_LOSS_DROP: 0.12, // a holding down this much is sold unless the committee keeps it (charter section 6)
   MIN_ETF_VALUE: 0, // set to 40000 to bring back the index ETF floor
   ACTIVE_SLEEVE_CAP: 30000,
   SPREAD: 0.001, // market buys fill 0.1% above the quoted price and sells 0.1% below (the database update must match)

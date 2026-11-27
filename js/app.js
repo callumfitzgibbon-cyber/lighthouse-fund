@@ -331,7 +331,9 @@
           var p = r.data || {};
           state.user = { id: u.id, email: u.email, name: p.display_name || u.email, role: p.role || "viewer", avatar: p.avatar_url || null,
             // Only ask for the charter once the database has the column for it.
-            needsCharter: Object.prototype.hasOwnProperty.call(p, "charter_agreed_at") && !p.charter_agreed_at };
+            // Ask again when the charter has changed since they agreed (needs supabase/update-2026-11-27.sql).
+            needsCharter: Object.prototype.hasOwnProperty.call(p, "charter_agreed_at") && (!p.charter_agreed_at || (CFG.CHARTER_REAGREE && !!p.charter_version && p.charter_version !== CFG.CHARTER_VERSION)),
+            charterChanged: !!p.charter_agreed_at && !!p.charter_version && p.charter_version !== CFG.CHARTER_VERSION };
         });
       });
     },
@@ -681,7 +683,7 @@
     el.className = "modal";
     el.id = "charter-modal";
     el.innerHTML = '<div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="charter-title">' +
-      '<h2 id="charter-title">Agree to the fund charter</h2><p class="muted small">Every member signs this once before using the fund.</p>' +
+      '<h2 id="charter-title">Agree to the fund charter</h2><p class="muted small">' + (state.user.charterChanged ? "The charter has been updated, including new selling rules. Please read it and agree again." : "Every member signs this once before using the fund.") + '</p>' +
       charterBox("charter-check", "I, " + esc(state.user.name) + ", have read and agree to the Lighthouse Fund Charter.") +
       '<div class="modal-actions"><button type="button" class="btn secondary" data-action="signout">Sign out</button><button type="button" class="btn" data-action="agree-charter" disabled>Agree and continue</button></div></div>';
     document.body.appendChild(el);
@@ -872,7 +874,11 @@
     if (CFG.MIN_ETF_VALUE > 0) checkList.push(["Index ETF at least " + fmtMoney(CFG.MIN_ETF_VALUE), invested ? pf.etfValue >= CFG.MIN_ETF_VALUE : null, fmtMoney(pf.etfValue)]);
     checkList.push(["No buying a stock above " + fmtPct(CFG.MAX_STOCK_WEIGHT, 0), invested ? true : null, "Largest is " + fmtPct(pf.maxWeight) + (pf.maxWeight > CFG.MAX_STOCK_WEIGHT ? " after price rises" : "")]);
     checkList.push(["Active sleeve within " + fmtMoney(CFG.ACTIVE_SLEEVE_CAP, 0), invested ? pf.activeValue <= CFG.ACTIVE_SLEEVE_CAP : null, fmtMoney(pf.activeValue) + " used"]);
-    var flagged = pf.positions.filter(function (p) { var f = levelFlag(p); return f && f.cls === "bad"; }).map(function (p) { return p.code; });
+    var stops = pf.positions.filter(function (p) { return p.priced && sellRuleDrop(p) >= (CFG.STOP_LOSS_DROP || 0.12); }).map(function (p) { return p.code; });
+    var reviews = pf.positions.filter(function (p) { var d = sellRuleDrop(p); return p.priced && d >= (CFG.REVIEW_DROP || 0.07) && d < (CFG.STOP_LOSS_DROP || 0.12); }).map(function (p) { return p.code; });
+    checkList.push(["Sell rules: review at \u2212" + fmtPct(CFG.REVIEW_DROP || 0.07, 0) + ", stop-loss at \u2212" + fmtPct(CFG.STOP_LOSS_DROP || 0.12, 0), invested ? !(stops.length || reviews.length) : null,
+      stops.length || reviews.length ? (stops.length ? stops.join(", ") + " at stop-loss" : "") + (stops.length && reviews.length ? "; " : "") + (reviews.length ? reviews.join(", ") + " due for review" : "") : "No holding is down " + fmtPct(CFG.REVIEW_DROP || 0.07, 0) + " from cost"]);
+    var flagged = pf.positions.filter(function (p) { var lv = state.levels[p.code]; return lv && lv.stop > 0 && p.priced && p.price <= lv.stop; }).map(function (p) { return p.code; });
     if (Object.keys(state.levels).some(function (c) { return state.levels[c].stop > 0 && pf.positions.some(function (p) { return p.code === c; }); }))
       checkList.push(["Holdings above their review price", !flagged.length, flagged.length ? flagged.join(", ") + " needs a review" : "None has fallen to its review price"]);
     checkList.push(["Competition stocks in different sectors", pf.competitionCount > 0 ? pf.competitionSectors === pf.competitionCount : null, pf.competitionSectors + (pf.competitionSectors === 1 ? " sector across " : " sectors across ") + pf.competitionCount + (pf.competitionCount === 1 ? " stock" : " stocks")]);
@@ -928,10 +934,18 @@
   // ---------- price targets and review levels ----------
   function levelFlag(p) {
     var lv = state.levels[p.code];
-    if (!lv || !p.priced) return null;
-    if (lv.stop > 0 && p.price <= lv.stop) return { cls: "bad", text: "Review" };
+    if (!p.priced) return null;
+    var drop = sellRuleDrop(p);
+    if (drop >= (CFG.STOP_LOSS_DROP || 0.12)) return { cls: "bad", text: "Stop-loss", why: "is down " + fmtPct(drop) + " from cost: sell unless the committee keeps it" };
+    if (drop >= (CFG.REVIEW_DROP || 0.07)) return { cls: "bad", text: "Formal review", why: "is down " + fmtPct(drop) + " from cost: formal review due" };
+    if (!lv) return null;
+    if (lv.stop > 0 && p.price <= lv.stop) return { cls: "bad", text: "Review", why: "has fallen to its review price" };
     if (lv.target > 0 && p.price >= lv.target) return { cls: "ok", text: "Target reached" };
     return null;
+  }
+  function sellRuleDrop(p) {
+    if (p.code === CFG.ETF_CODE || !(p.cost > 0) || !(p.qty > 0)) return 0;
+    return Math.max(0, -(p.value - p.cost) / p.cost);
   }
   function levelCell(p) {
     if (!state.levelsOn) return "";
@@ -2450,7 +2464,7 @@
     state.ann.forEach(function (a) { if (a.price_sensitive && want[a.code] && !a.sample) items.push({ at: a.announced_at, kind: "ann", title: a.code + ": " + a.headline, sub: "Price-sensitive ASX announcement", code: a.code }); });
     items.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
     var flags = [];
-    computePortfolio(state.trades).positions.forEach(function (p) { var f = levelFlag(p); if (f) flags.push({ at: null, kind: f.cls === "bad" ? "no" : "ok", title: p.code + (f.cls === "bad" ? " has fallen to its review price" : " has reached its price target"), sub: "Now " + fmtMoney(p.price), code: p.code, flag: true }); });
+    computePortfolio(state.trades).positions.forEach(function (p) { var f = levelFlag(p); if (f) flags.push({ at: null, kind: f.cls === "bad" ? "no" : "ok", title: p.code + " " + (f.why || "has reached its price target"), sub: "Now " + fmtMoney(p.price), code: p.code, flag: true }); });
     return flags.concat(items).slice(0, 14);
   }
   function unreadCount() { var s = seenAt(); return notifItems().filter(function (n) { return n.flag ? false : n.at > s && !n.mine; }).length + notifItems().filter(function (n) { return n.flag; }).length; }
