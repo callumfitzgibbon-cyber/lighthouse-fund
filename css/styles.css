@@ -1023,3 +1023,26 @@ button.co-link { background: transparent; border: 0; padding: 0; font: inherit; 
 .tour-dots i.on { width: 18px; border-radius: 3px; background: var(--rose); }
 @media (prefers-reduced-motion: reduce) { .tour-ring, .tour-tip, .px-line, .px-area, .bell.has svg, .bell-panel { transition: none; animation: none; } .px-line { stroke-dashoffset: 0; } .px-area { opacity: 1; } }
 @media print { .tour, .bell, .bell-panel { display: none !important; } }
+
+/* ---------- macro desk ---------- */
+.mtiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+.mtile { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; min-width: 0; }
+.mtile .eyebrow { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mtile-px { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; margin: 4px 0 2px; }
+.mrow { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.mrow:last-child { border-bottom: 0; padding-bottom: 0; }
+.mrow:first-of-type { padding-top: 0; }
+.mrow-head { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; margin-bottom: 8px; }
+.mgauge-track { position: relative; height: 10px; background: var(--raise-2); border-radius: 6px; }
+.mgauge-zero { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--muted); border-radius: 1px; }
+.mgauge-fill { position: absolute; top: 0; bottom: 0; border-radius: 6px; }
+.mgauge-fill.long { background: linear-gradient(90deg, rgba(62, 207, 142, 0.35), var(--good)); }
+.mgauge-fill.short { background: linear-gradient(90deg, var(--bad), rgba(255, 123, 114, 0.35)); }
+.mgauge-dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.15); transition: left 0.6s ease; }
+.mgauge-ends { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 5px; }
+.mview { max-width: 360px; white-space: normal; overflow-wrap: anywhere; margin-top: 3px; }
+.band-of { font-size: 13px; font-weight: 500; opacity: 0.7; }
+.pill.macro { background: rgba(90, 162, 245, 0.16); color: #5aa2f5; }
+@media (max-width: 1100px) { .mtiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .mtiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mtile-px { font-size: 18px; } }
+.mpos { min-width: 260px; }

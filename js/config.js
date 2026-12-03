@@ -26,6 +26,18 @@ window.LIGHTHOUSE_CONFIG = {
   SPREAD: 0.001, // market buys fill 0.1% above the quoted price and sells 0.1% below (the database update must match)
   PRICE_REFRESH_SECONDS: 120,
 
+  // Macro desk. Prices come from the feed sheet's Macro tab (columns code,name,price,change_pct,updated).
+  MACRO_CSV_URL: "https://docs.google.com/spreadsheets/d/13SfuLb3d5nv2o2-GCNQIRsD1OU-pD1rG4j0TeGA5xNg/gviz/tq?tqx=out:csv&headers=1&sheet=Macro",
+  // Limits as a share of the fund. GROSS is all positions together at face value; MAX_LOSS is the most one position may lose at its stop.
+  MACRO_LIMITS: { GROSS: 0.6, MAX_LOSS: 0.01 },
+  // feed = the row in the Macro tab that prices it. longMax and shortMax are net limits for that instrument.
+  MACRO_INSTRUMENTS: [
+    { code: "SPI", feed: "XJO", name: "ASX 200 futures", sub: "S&P/ASX 200 index", longMax: 0.10, shortMax: 0.30, dp: 1, note: "Priced off the S&P/ASX 200 index" },
+    { code: "BONDS", feed: "BONDS", name: "Bond futures", sub: "Australian government bonds", longMax: 0.20, shortMax: 0.20, dp: 2, note: "Priced off the Vanguard Australian Government Bond ETF (VGB). Long gains when interest rates fall" },
+    { code: "AUDUSD", feed: "AUDUSD", name: "Australian dollar", sub: "AUD/USD", longMax: 0.15, shortMax: 0.15, dp: 4, note: "Long gains when the Australian dollar rises against the US dollar" },
+    { code: "GOLD", feed: "GOLD", name: "Gold", sub: "Betashares Gold (QAU)", longMax: 0.10, shortMax: 0, dp: 2, note: "Priced off the Betashares gold ETF (QAU). Long only" }
+  ],
+
   // Home page. A short thesis for a stock the fund holds, shown on its card, for example
   // THESES: { JBH: "Market-leading retailer with strong cash generation." }
   THESES: {},

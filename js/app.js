@@ -41,6 +41,8 @@
     watch: [], watchOn: false, // the watchlist, and whether the database holds it
     ann: [], annOn: false, annSource: "", // ASX announcements
     expiryOn: false, // true when the database can expire orders
+    macro: [], macroOn: false, // macro desk positions, and whether the database holds them
+    macroPrices: {}, macroSample: false,
     receipt: null,
     coSearch: "",
     members: [],
@@ -160,6 +162,7 @@
   var LS_PROPOSALS = "lighthouse.demo.proposals";
   var LS_LEVELS = "lighthouse.demo.levels";
   var LS_REPORTS = "lighthouse.demo.reports";
+  var LS_MACRO = "lighthouse.demo.macro";
 
   var demoStore = {
     init: function () {
@@ -278,7 +281,39 @@
     },
     getReport: function (month) { var m = demoStore.readList(LS_REPORTS) || {}; return Promise.resolve({ month: month, comment: m[month] || "" }); },
     saveReport: function (month, comment) { var m = demoStore.readList(LS_REPORTS) || {}; m[month] = comment; demoStore.writeList(LS_REPORTS, m); return Promise.resolve(); },
-    reset: function () { try { [LS_TRADES, LS_ORDERS, LS_PROPOSALS, LS_LEVELS, LS_REPORTS].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) { /* ignore */ } },
+    listMacro: function () { state.macroOn = true; return Promise.resolve(demoStore.readList(LS_MACRO) || []); },
+    proposeMacro: function (m) {
+      var list = demoStore.readList(LS_MACRO) || [];
+      list.push(Object.assign({}, m, { id: list.reduce(function (a, x) { return Math.max(a, x.id); }, 0) + 1, created_at: new Date().toISOString(), created_by: state.user.id, proposer_name: state.user.name, status: "pending" }));
+      demoStore.writeList(LS_MACRO, list);
+      return Promise.resolve();
+    },
+    approveMacro: function (id, price) {
+      var list = demoStore.readList(LS_MACRO) || [];
+      list.forEach(function (x) { if (x.id === id && x.status === "pending") { x.status = "open"; x.entry_price = price; x.opened_at = x.decided_at = new Date().toISOString(); x.decided_name = state.user.name; } });
+      demoStore.writeList(LS_MACRO, list);
+      return Promise.resolve();
+    },
+    rejectMacro: function (id) {
+      var list = demoStore.readList(LS_MACRO) || [];
+      list.forEach(function (x) { if (x.id === id && x.status === "pending") { x.status = "rejected"; x.decided_at = new Date().toISOString(); x.decided_name = state.user.name; } });
+      demoStore.writeList(LS_MACRO, list);
+      return Promise.resolve();
+    },
+    closeMacro: function (id, price, reason) {
+      var list = demoStore.readList(LS_MACRO) || [], x = list.filter(function (r) { return r.id === id && r.status === "open"; })[0];
+      if (!x) return Promise.reject(new Error("That position is not open"));
+      var pnl = round2((x.direction === "long" ? 1 : -1) * x.notional * (price / x.entry_price - 1));
+      Object.assign(x, { status: "closed", exit_price: price, closed_at: new Date().toISOString(), closed_name: state.user.name, close_reason: reason, realized_pnl: pnl });
+      demoStore.writeList(LS_MACRO, list);
+      return demoStore.listTrades().then(function (t) {
+        t.push({ id: t.length ? t[t.length - 1].id + 1 : 1, created_at: new Date().toISOString(), type: "macro", code: x.instrument, sleeve: null, quantity: null, price: null, brokerage: 0, cash_amount: pnl,
+          note: macroCloseNote(x, price, reason), trader_name: state.user.name });
+        try { localStorage.setItem(LS_TRADES, JSON.stringify(t)); } catch (e) { /* storage unavailable */ }
+        return pnl;
+      });
+    },
+    reset: function () { try { [LS_TRADES, LS_ORDERS, LS_PROPOSALS, LS_LEVELS, LS_REPORTS, LS_MACRO].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) { /* ignore */ } },
     // Fills the demo with a realistic starting portfolio at today's prices.
     seed: function () {
       var day = 86400000, now = Date.now();
@@ -308,6 +343,14 @@
       var lv = {};
       ["JBH", "XRO", "COH", "NST"].forEach(function (c, i) { if (px(c) > 0) lv[c] = { target: round2(px(c) * (i === 3 ? 1.012 : 1.18)), stop: round2(px(c) * 0.88) }; });
       demoStore.writeList(LS_LEVELS, lv);
+      var mp = function (k) { var i = macroInst(k); return i ? macroPrice(i) : 0; };
+      var mac = [];
+      if (mp("SPI") > 0) mac.push({ id: 1, created_at: new Date(now - 6 * day).toISOString(), created_by: "demo", proposer_name: state.user.name, instrument: "SPI", direction: "short", notional: 15000, stop_pct: 0.05,
+        view: "Hedge part of the equity book into the RBA meeting. Rate cut hopes look priced in and the index is near its high.", review_date: new Date(now + 24 * day).toISOString().slice(0, 10),
+        status: "open", decided_name: state.user.name, decided_at: new Date(now - 6 * day).toISOString(), opened_at: new Date(now - 6 * day).toISOString(), entry_price: round2(mp("SPI") * 1.012) });
+      if (mp("GOLD") > 0) mac.push({ id: 2, created_at: new Date(now - 3600000).toISOString(), created_by: "sample", proposer_name: "Priya Nair (sample analyst)", instrument: "GOLD", direction: "long", notional: 6000, stop_pct: 0.08,
+        view: "Central banks keep buying gold and real yields are falling. A small long protects the fund if shares sell off.", review_date: new Date(now + 30 * day).toISOString().slice(0, 10), status: "pending" });
+      demoStore.writeList(LS_MACRO, mac);
     }
   };
 
@@ -439,6 +482,22 @@
     fillOrder: function (id, price) {
       return sb.rpc("fill_order", { p_id: id, p_price: price }).then(function (r) { if (r.error) throw new Error(r.error.message); });
     },
+    listMacro: function () {
+      return sb.from("macro_positions").select("*").order("id", { ascending: true }).then(function (r) {
+        if (r.error) { state.macroOn = false; return []; }
+        state.macroOn = true;
+        return r.data.map(function (x) { ["notional", "stop_pct", "entry_price", "exit_price", "realized_pnl"].forEach(function (k) { if (x[k] != null) x[k] = Number(x[k]); }); return x; });
+      });
+    },
+    proposeMacro: function (m) {
+      return sb.rpc("macro_propose", { p_instrument: m.instrument, p_direction: m.direction, p_notional: m.notional, p_stop_pct: m.stop_pct, p_view: m.view, p_review_date: m.review_date || null, p_name: state.user.name })
+        .then(function (r) { if (r.error) throw new Error(r.error.message); });
+    },
+    approveMacro: function (id, price) { return sb.rpc("macro_approve", { p_id: id, p_price: price, p_name: state.user.name }).then(function (r) { if (r.error) throw new Error(r.error.message); }); },
+    rejectMacro: function (id) { return sb.rpc("macro_reject", { p_id: id, p_name: state.user.name }).then(function (r) { if (r.error) throw new Error(r.error.message); }); },
+    closeMacro: function (id, price, reason) {
+      return sb.rpc("macro_close", { p_id: id, p_price: price, p_reason: reason || null, p_name: state.user.name }).then(function (r) { if (r.error) throw new Error(r.error.message); return Number(r.data); });
+    },
     removeMember: function (id) {
       return sb.rpc("remove_member", { p_id: id }).then(function (r) {
         if (r.error) throw new Error(/remove_member|schema cache|not find/i.test(r.error.message) ? "Removing accounts needs the latest database update to be run in Supabase first." : r.error.message);
@@ -506,7 +565,7 @@
     var cash = 0, positions = {};
     trades.forEach(function (t) {
       var value = (t.quantity || 0) * (t.price || 0);
-      if (t.type === "deposit" || t.type === "dividend") {
+      if (t.type === "deposit" || t.type === "dividend" || t.type === "macro") {
         cash += t.cash_amount || 0;
       } else if (t.type === "buy") {
         cash -= value + (t.brokerage || 0);
@@ -539,7 +598,9 @@
       p.gainPct = p.cost > 0 ? p.gain / p.cost : 0;
       holdingsValue += p.value;
     });
-    var total = cash + holdingsValue;
+    // Open macro positions add or take off their profit or loss so far (they hold no cash themselves).
+    var macroOpen = macroOpenPnl();
+    var total = cash + holdingsValue + macroOpen;
     list.forEach(function (p) { p.weight = total > 0 ? p.value / total : 0; });
     list.sort(function (a, b) { return b.value - a.value; });
 
@@ -553,7 +614,7 @@
     stocks.filter(function (p) { return p.sleeve === "competition"; }).forEach(function (p) { sectors[p.sector || "Unknown"] = true; });
 
     return {
-      cash: cash, holdingsValue: holdingsValue, total: total, positions: list,
+      cash: cash, holdingsValue: holdingsValue, total: total, positions: list, macroOpen: macroOpen,
       etfValue: etfValue, activeValue: activeValue, competitionValue: competitionValue, maxWeight: maxWeight,
       competitionCount: stocks.filter(function (p) { return p.sleeve === "competition"; }).length,
       competitionSectors: Object.keys(sectors).length,
@@ -757,6 +818,7 @@
     trade: '<path d="M4 8h14"/><path d="M14 4l4 4-4 4"/><path d="M20 16H6"/><path d="M10 12l-4 4 4 4"/>',
     companies: '<rect x="4" y="3" width="10" height="18" rx="1"/><path d="M14 9h6v12h-6"/><path d="M8 7h2M8 11h2M8 15h2"/>',
     history: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    macro: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/>',
     report: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/>',
     members: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6 6 0 0 1 3.5 5.5"/>'
   };
@@ -780,10 +842,11 @@
   function renderChrome() {
     document.body.classList.toggle("auth-page", state.view === "signin");
 
-    var tabs = locked() ? [["home", "Home"], ["companies", "Companies"]] : [["home", "Home"], ["portfolio", "Portfolio"], ["trade", "Trade"], ["companies", "Companies"], ["history", "History"], ["report", "Report"]];
+    var tabs = locked() ? [["home", "Home"], ["companies", "Companies"]] : [["home", "Home"], ["portfolio", "Portfolio"], ["trade", "Trade"], ["macro", "Macro"], ["companies", "Companies"], ["history", "History"], ["report", "Report"]];
     if (isAdmin() && !DEMO) tabs.push(["members", "Members"]);
     var waiting = isAdmin() && state.proposalsOn && state.view !== "trade" ? pendingProposals().length : 0;
     var unseen = isAdmin() && state.view !== "members" ? unseenMembers().length : 0;
+    var macroWaiting = isAdmin() && state.view !== "macro" ? state.macro.filter(function (x) { return x.status === "pending"; }).length : 0;
     var navEl = $("#nav");
     var oldInd = navEl.querySelector(".nav-ind");
     var from = oldInd && oldInd.style.width ? { x: oldInd.style.transform, w: oldInd.style.width } : null;
@@ -791,7 +854,8 @@
       return '<button type="button" data-view="' + t[0] + '"' + (state.view === t[0] || (state.view === "stock" && t[0] === "companies") ? ' aria-current="page"' : "") + ">" +
         '<svg class="nav-ico" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (NAV_ICONS[t[0]] || "") + "</svg><span>" + t[1] + "</span>" +
         (t[0] === "members" && unseen ? '<span class="count" title="New members">' + unseen + "</span>" : "") +
-        (t[0] === "trade" && waiting ? '<span class="count" title="Proposals waiting for you">' + waiting + "</span>" : "") + "</button>";
+        (t[0] === "trade" && waiting ? '<span class="count" title="Proposals waiting for you">' + waiting + "</span>" : "") +
+        (t[0] === "macro" && macroWaiting ? '<span class="count" title="Macro proposals waiting for you">' + macroWaiting + "</span>" : "") + "</button>";
     }).join("");
     placeNavInd(from);
 
@@ -988,7 +1052,7 @@
   function attribution() {
     var by = {};
     state.trades.forEach(function (t) {
-      if (!t.code) return;
+      if (!t.code || t.type === "macro") return;
       var r = by[t.code] || (by[t.code] = { code: t.code, flow: 0, qty: 0 });
       var v = (t.quantity || 0) * (t.price || 0);
       if (t.type === "buy") { r.flow -= v + (t.brokerage || 0); r.qty += t.quantity; }
@@ -1685,7 +1749,7 @@
     var rows = state.trades.slice().reverse().filter(function (t) { return hf === "all" || t.type === hf; }).map(function (t) {
       var value = (t.quantity || 0) * (t.price || 0);
       var cashEffect = t.type === "buy" ? -(value + (t.brokerage || 0)) : t.type === "sell" ? value - (t.brokerage || 0) : (t.cash_amount || 0);
-      var pillClass = t.type === "buy" ? "buy" : t.type === "sell" ? "sell" : "";
+      var pillClass = t.type === "buy" ? "buy" : t.type === "sell" ? "sell" : t.type === "macro" ? "macro" : "";
       return "<tr>" +
         '<td class="num muted">' + esc(t.id) + "</td>" +
         '<td class="nowrap">' + esc(fmtDate(t.created_at)) + "</td>" +
@@ -1704,7 +1768,7 @@
         ["Trades", String(hs.count)], ["Bought", whole(hs.bought)], ["Sold", whole(hs.sold)], ["Dividends", whole(hs.dividends)]],
         (isAdmin() ? '<button type="button" class="btn ghost" data-action="dividend-open">Record dividend</button>' : "") +
         '<button type="button" class="btn" data-action="export">' + ICON.down + "Download Excel</button>") +
-      '<div class="chips" role="group" aria-label="Show">' + [["all", "All"], ["buy", "Buys"], ["sell", "Sells"], ["dividend", "Dividends"]].map(function (f) {
+      '<div class="chips" role="group" aria-label="Show">' + [["all", "All"], ["buy", "Buys"], ["sell", "Sells"], ["dividend", "Dividends"]].concat(state.trades.some(function (t) { return t.type === "macro"; }) ? [["macro", "Macro"]] : []).map(function (f) {
         return '<button type="button" class="chip' + (hf === f[0] ? " on" : "") + '" data-hist="' + f[0] + '">' + f[1] + "</button>";
       }).join("") + "</div>" +
       '<div class="card flush"><div class="table-scroll"><table><thead><tr><th class="num">No.</th><th>When</th><th>Type</th><th>Stock</th><th>Sleeve</th><th class="num">Quantity</th><th class="num">Price</th>' + (showBrokerage ? '<th class="num">Brokerage</th>' : "") + '<th class="num">Cash effect</th><th>By</th>' + (showNote ? "<th>Note</th>" : "") + '</tr></thead><tbody>' +
@@ -1850,6 +1914,7 @@
     else if (state.view === "stock") renderStock();
     else if (state.view === "history") renderHistory();
     else if (state.view === "report") renderReport();
+    else if (state.view === "macro") renderMacro();
     else if (state.view === "members") renderMembers();
     else if (state.view === "profile") renderProfile();
     else if (state.view === "signin") renderSignin();
@@ -1885,6 +1950,7 @@
       locked() ? null : store.listOrders().then(function (o) { state.orders = o; }).catch(function () { state.orders = []; }),
       locked() ? null : store.listSnapshots().then(function (h) { state.snapshots = h; }).catch(function () { state.snapshots = []; }),
       locked() ? (state.proposals = [], state.levels = {}, null) : store.listProposals().then(function (l) { state.proposals = l; }).catch(function () { state.proposals = []; state.proposalsOn = false; }),
+      locked() ? (state.macro = [], null) : loadMacroPrices().then(function () { return store.listMacro(); }).then(function (l) { state.macro = l; }).catch(function () { state.macro = []; }),
       locked() ? (state.watch = [], null) : listWatch().then(function (l) { state.watch = l; }),
       locked() ? null : store.listLevels().then(function (m) { state.levels = m; }).catch(function () { state.levels = {}; state.levelsOn = false; }),
       locked() ? null : store.getReport(sydneyToday().slice(0, 7)).then(function (r) { state.report = r; }).catch(function () { state.report = { month: sydneyToday().slice(0, 7), comment: "" }; }),
@@ -2464,6 +2530,7 @@
     state.ann.forEach(function (a) { if (a.price_sensitive && want[a.code] && !a.sample) items.push({ at: a.announced_at, kind: "ann", title: a.code + ": " + a.headline, sub: "Price-sensitive ASX announcement", code: a.code }); });
     items.sort(function (a, b) { return a.at < b.at ? 1 : -1; });
     var flags = [];
+    macroBook().open.forEach(function (x) { if (x.stopHit || x.reviewDue) flags.push({ at: null, kind: x.stopHit ? "no" : "ok", title: "Macro: " + x.direction + " " + macroName(x.instrument) + (x.stopHit ? " has hit its stop" : " is due for review"), sub: "Open the Macro page", flag: true, view: "macro" }); });
     computePortfolio(state.trades).positions.forEach(function (p) { var f = levelFlag(p); if (f) flags.push({ at: null, kind: f.cls === "bad" ? "no" : "ok", title: p.code + " " + (f.why || "has reached its price target"), sub: "Now " + fmtMoney(p.price), code: p.code, flag: true }); });
     return flags.concat(items).slice(0, 14);
   }
@@ -2482,7 +2549,7 @@
     el.innerHTML = '<div class="bell-head"><b>Notifications</b><span class="muted small">Since your last look</span></div>' +
       (list.length ? '<ul class="bell-list">' + list.map(function (n) {
         var fresh = n.flag || (n.at > s && !n.mine);
-        return '<li><button type="button" class="bell-item' + (fresh ? " fresh" : "") + '"' + (n.code ? ' data-stock="' + esc(n.code) + '"' : ' data-view="history"') + '><span class="act-dot k-' + n.kind + '" aria-hidden="true">' + (glyph[n.kind] || "•") + '</span><span class="bell-main"><span class="bell-title">' + esc(n.title) + '</span><span class="muted small">' + esc(n.sub) + '</span></span><span class="bell-when">' + (n.at ? esc(ago(n.at)) : "Now") + "</span></button></li>";
+        return '<li><button type="button" class="bell-item' + (fresh ? " fresh" : "") + '"' + (n.code ? ' data-stock="' + esc(n.code) + '"' : ' data-view="' + (n.view || "history") + '"') + '><span class="act-dot k-' + n.kind + '" aria-hidden="true">' + (glyph[n.kind] || "•") + '</span><span class="bell-main"><span class="bell-title">' + esc(n.title) + '</span><span class="muted small">' + esc(n.sub) + '</span></span><span class="bell-when">' + (n.at ? esc(ago(n.at)) : "Now") + "</span></button></li>";
       }).join("") + "</ul>" : '<p class="muted small bell-empty">Nothing yet. Trades, proposals, filled orders and price-sensitive announcements show up here.</p>');
     document.body.appendChild(el);
     var b = $(".bell").getBoundingClientRect();
@@ -2944,6 +3011,289 @@
     el.querySelector('[data-receipt="done"]').focus();
   }
 
+  // ---------- macro desk ----------
+  // Positions in index futures, bond futures, the Australian dollar and gold, sized by their face
+  // value (notional). They hold no cash: only the profit or loss moves the fund, and it goes on
+  // the record as a "macro" entry when the position is closed. Prices come from the feed sheet's Macro tab.
+  var MACRO_SAMPLE = { XJO: 9100, BONDS: 46.4, AUDUSD: 0.662, GOLD: 27.4, XVI: 11.2 };
+  function macroList() { return CFG.MACRO_INSTRUMENTS || []; }
+  function macroInst(code) { return macroList().filter(function (i) { return i.code === code; })[0] || null; }
+  function macroName(code) { var i = macroInst(code); return i ? i.name : code; }
+  function macroPrice(inst) { var p = inst && state.macroPrices[inst.feed]; return p && p.price > 0 ? p.price : 0; }
+  function fmtMacroPx(code, v) {
+    if (!(v > 0)) return "No price";
+    var i = macroInst(code), dp = i && i.dp != null ? i.dp : 2;
+    return Number(v).toLocaleString("en-AU", { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  }
+  function macroCloseNote(x, price, reason) {
+    return (x.direction === "long" ? "Long " : "Short ") + x.instrument + ", " + whole(x.notional) + " notional, " + fmtMacroPx(x.instrument, x.entry_price) + " to " + fmtMacroPx(x.instrument, price) + (reason ? " (" + reason + ")" : "");
+  }
+  function macroSign(x) { return x.direction === "long" ? 1 : -1; }
+  function macroPnl(x, px) { return px > 0 && x.entry_price > 0 ? macroSign(x) * x.notional * (px / x.entry_price - 1) : 0; }
+  function macroOpenPnl() {
+    return state.macro.filter(function (x) { return x.status === "open"; }).reduce(function (a, x) { return a + macroPnl(x, macroPrice(macroInst(x.instrument))); }, 0);
+  }
+
+  function loadMacroPrices() {
+    var useSample = function () { state.macroPrices = {}; Object.keys(MACRO_SAMPLE).forEach(function (k) { state.macroPrices[k] = { code: k, price: MACRO_SAMPLE[k], change_pct: 0 }; }); state.macroSample = true; };
+    if (!CFG.MACRO_CSV_URL) { useSample(); return Promise.resolve(); }
+    return fetch(CFG.MACRO_CSV_URL, { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("Macro prices returned " + r.status); return r.text(); })
+      .then(function (text) {
+        var rows = parseCsv(text), head = rows.shift().map(function (h) { return h.trim().toLowerCase(); }), out = {};
+        rows.forEach(function (r) {
+          var get = function (n) { var i = head.indexOf(n); return i >= 0 ? (r[i] || "").trim() : ""; };
+          var code = get("code").toUpperCase();
+          if (code) out[code] = { code: code, name: get("name"), price: toNum(get("price")), change_pct: toNum(get("change_pct")), updated: get("updated") };
+        });
+        if (!Object.keys(out).length) throw new Error("No macro prices");
+        state.macroPrices = out; state.macroSample = false;
+      })
+      .catch(function () { if (!Object.keys(state.macroPrices).length) useSample(); });
+  }
+
+  // The desk's book: open positions with their profit or loss, and how much of each limit is used.
+  function macroBook(pf) {
+    pf = pf || computePortfolio(state.trades);
+    var fund = pf.total > 0 ? pf.total : CFG.STARTING_CAPITAL;
+    var today = sydneyToday();
+    var open = state.macro.filter(function (x) { return x.status === "open"; }).map(function (x) {
+      var px = macroPrice(macroInst(x.instrument)), pnl = macroPnl(x, px);
+      return Object.assign({}, x, { px: px, pnl: pnl, pnlPct: x.notional > 0 ? pnl / x.notional : 0,
+        stopPx: x.entry_price * (1 - macroSign(x) * x.stop_pct),
+        stopHit: px > 0 && pnl <= -x.notional * x.stop_pct + 0.005,
+        reviewDue: !!x.review_date && x.review_date <= today });
+    });
+    var net = {}, gross = 0;
+    open.forEach(function (x) { net[x.instrument] = (net[x.instrument] || 0) + macroSign(x) * x.notional; gross += x.notional; });
+    var realized = state.trades.filter(function (t) { return t.type === "macro"; }).reduce(function (a, t) { return a + (t.cash_amount || 0); }, 0);
+    return { fund: fund, open: open, net: net, gross: gross, grossPct: gross / fund, openPnl: open.reduce(function (a, x) { return a + x.pnl; }, 0), realized: realized,
+      pending: state.macro.filter(function (x) { return x.status === "pending"; }),
+      closed: state.macro.filter(function (x) { return x.status === "closed" || x.status === "rejected"; }).slice().reverse() };
+  }
+
+  // Checks a macro position against the desk's limits. Returns plain-language problems.
+  function macroIssues(m, book, skipId) {
+    var issues = [], inst = macroInst(m.instrument), L = CFG.MACRO_LIMITS || {};
+    if (!inst) return ["Choose an instrument."];
+    if (!(m.notional > 0)) issues.push("Enter the size of the position.");
+    if (m.direction === "short" && !(inst.shortMax > 0)) issues.push(inst.name + " can only be held long.");
+    if (!(m.stop_pct > 0)) issues.push("Set a stop.");
+    if (!macroPrice(inst)) issues.push("There is no price for " + inst.name + " right now.");
+    if (issues.length) return issues;
+    var fund = book.fund, s = m.direction === "long" ? 1 : -1;
+    var others = book.open.filter(function (x) { return x.id !== skipId; });
+    var net = others.filter(function (x) { return x.instrument === inst.code; }).reduce(function (a, x) { return a + macroSign(x) * x.notional; }, 0) + s * m.notional;
+    var cap = s > 0 ? inst.longMax : inst.shortMax;
+    if (s * net / fund > cap + 1e-9) issues.push("This takes the fund to " + fmtPct(Math.abs(net) / fund) + " " + (s > 0 ? "long " : "short ") + inst.name + ". The limit is " + fmtPct(cap, 0) + ".");
+    var gross = others.reduce(function (a, x) { return a + x.notional; }, 0) + m.notional;
+    if (gross / fund > (L.GROSS || 0.6) + 1e-9) issues.push("All macro positions together would be " + fmtPct(gross / fund) + " of the fund. The limit is " + fmtPct(L.GROSS || 0.6, 0) + ".");
+    var loss = m.notional * m.stop_pct;
+    if (loss > fund * (L.MAX_LOSS || 0.01) + 0.5) issues.push("A " + fmtPct(m.stop_pct, 1) + " stop on " + whole(m.notional) + " risks " + whole(loss) + ", more than " + fmtPct(L.MAX_LOSS || 0.01, 0) + " of the fund (" + whole(fund * (L.MAX_LOSS || 0.01)) + "). Make it smaller or the stop tighter.");
+    return issues;
+  }
+
+  // A bar from the short limit to the long limit, with a marker at where the fund is now.
+  function macroGauge(inst, netPct) {
+    var lo = inst.shortMax || 0, hi = inst.longMax || 0, span = lo + hi || 1;
+    var zero = lo / span * 100, at = Math.max(0, Math.min(100, (lo + netPct) / span * 100));
+    var fill = netPct >= 0 ? "left:" + zero.toFixed(1) + "%;width:" + (at - zero).toFixed(1) + "%" : "left:" + at.toFixed(1) + "%;width:" + (zero - at).toFixed(1) + "%";
+    return '<div class="mgauge"><div class="mgauge-track">' + (lo ? '<span class="mgauge-zero" style="left:' + zero.toFixed(1) + '%"></span>' : "") +
+      '<span class="mgauge-fill ' + (netPct < 0 ? "short" : "long") + '" style="' + fill + '"></span><span class="mgauge-dot" style="left:' + at.toFixed(1) + '%"></span></div>' +
+      '<div class="mgauge-ends"><span>' + (lo ? "Short " + fmtPct(lo, 0) : "Long only") + "</span><span>Long " + fmtPct(hi, 0) + "</span></div></div>";
+  }
+
+  function renderMacro() {
+    var pf = computePortfolio(state.trades), book = macroBook(pf), L = CFG.MACRO_LIMITS || {}, admin = isAdmin();
+    var dirPill = function (d) { return '<span class="pill ' + (d === "long" ? "buy" : "sell") + '">' + (d === "long" ? "Long" : "Short") + "</span>"; };
+    var off = !DEMO && !state.macroOn;
+
+    var tiles = macroList().concat([{ code: "XVI", feed: "XVI", name: "Volatility index", sub: "S&P/ASX 200 VIX", dp: 2, gauge: true }]).map(function (i) {
+      var p = state.macroPrices[i.feed] || {}, c = p.change_pct || 0;
+      return '<div class="mtile"><div class="eyebrow">' + esc(i.name) + '</div><div class="mtile-px">' + fmtMacroPx(i.code, p.price) + "</div>" +
+        '<div class="small ' + signClass(c) + '">' + (c ? (c > 0 ? "▲ " : "▼ ") + Math.abs(c).toFixed(2) + "% today" : '<span class="muted">' + esc(i.sub || "") + "</span>") + "</div></div>";
+    }).join("");
+
+    var gauges = macroList().map(function (i) {
+      var net = (book.net[i.code] || 0) / book.fund;
+      return '<div class="mrow"><div class="mrow-head"><b>' + esc(i.name) + '</b><span class="' + (net ? signClass(net) : "muted") + '">' + (net ? (net > 0 ? "Long " : "Short ") + fmtPct(Math.abs(net)) : "None") + "</span></div>" + macroGauge(i, net) + "</div>";
+    }).join("");
+    var grossCap = L.GROSS || 0.6;
+
+    var openRows = book.open.map(function (x) {
+      var flag = x.stopHit ? '<span class="pill bad">Stop hit</span>' : x.reviewDue ? '<span class="pill sens">Review due</span>' : "";
+      return "<tr><td class=\"mpos\"><b>" + esc(macroName(x.instrument)) + "</b> " + dirPill(x.direction) + " " + flag + '<div class="muted small mview">' + esc(x.view || "") + "</div></td>" +
+        '<td class="num">' + whole(x.notional) + '<div class="muted small">' + fmtPct(x.notional / book.fund) + " of fund</div></td>" +
+        '<td class="num">' + fmtMacroPx(x.instrument, x.entry_price) + '<div class="muted small">' + esc(fmtDay(x.opened_at)) + "</div></td>" +
+        '<td class="num">' + fmtMacroPx(x.instrument, x.px) + "</td>" +
+        '<td class="num ' + signClass(x.pnl) + '">' + fmtMoney(x.pnl) + '<div class="small">' + fmtPct(x.pnlPct, 2) + "</div></td>" +
+        '<td class="num">' + fmtMacroPx(x.instrument, x.stopPx) + '<div class="muted small">' + fmtPct(x.stop_pct, 1) + " away · risks " + whole(x.notional * x.stop_pct) + "</div></td>" +
+        '<td class="nowrap">' + (x.review_date ? esc(fmtDay(x.review_date)) : "") + "</td>" +
+        (admin ? '<td><button type="button" class="btn secondary small-btn" data-action="macro-close" data-id="' + esc(x.id) + '">Close</button></td>' : "") + "</tr>";
+    }).join("");
+
+    var pending = book.pending.map(function (x) {
+      var mine = state.user && x.created_by === state.user.id;
+      var issues = macroIssues(x, book);
+      return '<div class="proposal"><div class="proposal-main"><div class="proposal-top">' + dirPill(x.direction) + "<b>" + esc(macroName(x.instrument)) + "</b>" +
+        '<span class="muted small">' + whole(x.notional) + " notional · stop " + fmtPct(x.stop_pct, 1) + " (risks " + whole(x.notional * x.stop_pct) + ")" + (x.review_date ? " · review " + esc(fmtDay(x.review_date)) : "") + "</span></div>" +
+        '<p class="proposal-case">' + esc(x.view || "") + "</p>" +
+        '<div class="muted small">' + esc(x.proposer_name || "") + ", " + esc(fmtDate(x.created_at)) + "</div>" +
+        (admin && issues.length ? '<div class="small down" style="margin-top:6px">' + esc(issues[0]) + "</div>" : "") + "</div>" +
+        '<div class="proposal-actions">' + (admin ? '<button type="button" class="btn buy small-btn" data-action="macro-approve" data-id="' + esc(x.id) + '"' + (issues.length ? " disabled" : "") + ">Open it</button>" : "") +
+        (admin || mine ? '<button type="button" class="btn secondary small-btn danger" data-action="macro-reject" data-id="' + esc(x.id) + '">' + (admin ? "Reject" : "Withdraw") + "</button>" : "") + "</div></div>";
+    }).join("");
+
+    var closed = book.closed.slice(0, 12).map(function (x) {
+      return "<tr><td>" + esc(macroName(x.instrument)) + " " + dirPill(x.direction) + "</td><td class=\"num\">" + whole(x.notional) + "</td>" +
+        (x.status === "rejected" ? '<td colspan="2" class="muted">Not opened</td><td class="num muted">–</td>' :
+        '<td class="num">' + fmtMacroPx(x.instrument, x.entry_price) + '</td><td class="num">' + fmtMacroPx(x.instrument, x.exit_price) + '</td><td class="num ' + signClass(x.realized_pnl) + '">' + fmtMoney(x.realized_pnl) + "</td>") +
+        '<td class="nowrap">' + esc(fmtDay(x.closed_at || x.decided_at)) + '</td><td class="muted small">' + esc(x.close_reason || (x.status === "rejected" ? "Rejected by " + (x.decided_name || "the Fund Manager") : "")) + "</td></tr>";
+    }).join("");
+
+    var rules = [
+      ["Equity index (ASX 200 futures)", "Short up to " + fmtPct(macroInst("SPI").shortMax, 0) + " of the fund to hedge the shares, long up to " + fmtPct(macroInst("SPI").longMax, 0)],
+      ["Bond futures", "Long or short up to " + fmtPct(macroInst("BONDS").longMax, 0) + ", a view on interest rates"],
+      ["Australian dollar", "Long or short up to " + fmtPct(macroInst("AUDUSD").longMax, 0)],
+      ["Gold", "Long only, up to " + fmtPct(macroInst("GOLD").longMax, 0)],
+      ["All positions together", "Up to " + fmtPct(grossCap, 0) + " of the fund, counted at face value"],
+      ["Risk per position", "The stop is set so one position can lose at most " + fmtPct(L.MAX_LOSS || 0.01, 0) + " of the fund"],
+      ["How a position is opened", "An analyst writes the view, the Investment Committee discusses it, and the Fund Manager opens it at the current price"],
+      ["Reviews", "The desk meets monthly. Every position has a review date and is closed at its stop"]
+    ].map(function (r) { return '<li class="check ok"><span class="check-icon" aria-hidden="true">✓</span><span class="check-text"><span class="check-title">' + esc(r[0]) + '</span><span class="muted small">' + esc(r[1]) + "</span></span></li>"; }).join("");
+
+    $("#main").innerHTML =
+      bandHtml("The macro desk", "Macro", "Views on the whole market, interest rates, the dollar and gold, sitting on top of the share portfolio. Positions are futures and other contracts, so only the profit or loss moves the fund.", [
+        ["Open positions", String(book.open.length)],
+        ["Exposure", fmtPct(book.grossPct) + ' <span class="band-of">of ' + fmtPct(grossCap, 0) + "</span>"],
+        ["Open result", '<span class="' + signClass(book.openPnl) + '">' + fmtMoney(book.openPnl) + "</span>"],
+        ["Closed so far", '<span class="' + signClass(book.realized) + '">' + fmtMoney(book.realized) + "</span>"]],
+        canTrade() && !off ? '<button type="button" class="btn" data-action="macro-open">Propose a position</button>' : "") +
+      (off ? '<div class="notice" style="margin-bottom:16px">The macro desk needs the latest database update to be run in Supabase before positions can be saved. Prices and limits below are live.</div>' : "") +
+      (state.macroSample ? '<div class="notice" style="margin-bottom:16px">Showing sample macro prices. The live macro prices could not be loaded.</div>' : "") +
+      '<div class="mtiles">' + tiles + "</div>" +
+      '<div class="grid-2">' +
+        '<div class="stack">' +
+          (pending ? '<div class="card flush"><div class="card-head"><h2>' + (admin ? "Macro proposals waiting for you" : "Waiting for the Fund Manager") + '</h2><span class="muted small">' + (admin ? "Opening it fixes the entry at the current price." : "") + "</span></div>" + pending + "</div>" : "") +
+          '<div class="card flush"><div class="card-head"><h2>Open positions</h2><span class="muted small">Profit or loss is the face value times the move since it was opened</span></div><div class="table-scroll"><table><thead><tr><th>Position</th><th class="num">Size</th><th class="num">Opened at</th><th class="num">Now</th><th class="num">Profit or loss</th><th class="num">Stop</th><th>Review</th>' + (admin ? "<th></th>" : "") + "</tr></thead><tbody>" +
+            (openRows || '<tr><td colspan="8" class="empty">No open positions. ' + (canTrade() && !off ? "Propose one to get the desk started." : "") + "</td></tr>") + "</tbody></table></div></div>" +
+          (closed ? '<div class="card flush"><div class="card-head"><h2>Closed and rejected</h2></div><div class="table-scroll"><table><thead><tr><th>Position</th><th class="num">Size</th><th class="num">Opened at</th><th class="num">Closed at</th><th class="num">Result</th><th>When</th><th>Why</th></tr></thead><tbody>' + closed + "</tbody></table></div></div>" : "") +
+        "</div>" +
+        '<div class="stack">' +
+          '<div class="card"><div class="card-title-row"><h2>Where the desk stands</h2></div>' + gauges +
+            '<div class="mrow"><div class="mrow-head"><b>All positions</b><span>' + fmtPct(book.grossPct) + " of " + fmtPct(grossCap, 0) + '</span></div><div class="bar-track"><span class="bar-fill" style="width:' + Math.min(100, book.grossPct / grossCap * 100).toFixed(1) + '%"></span></div></div></div>' +
+          '<div class="card"><div class="card-title-row"><h2>Desk rules</h2></div><ul class="checks">' + rules + "</ul></div>" +
+        "</div>" +
+      "</div>";
+  }
+
+  function closeMacroModal() { var m = $("#macro-modal"); if (m) m.remove(); }
+  function macroForm() {
+    var g = function (id) { var el = $("#" + id); return el ? el.value : ""; };
+    var dirEl = document.querySelector('input[name="mac-dir"]:checked');
+    return { instrument: g("mac-inst"), direction: dirEl ? dirEl.value : "long", notional: Number(g("mac-size")) || 0, stop_pct: (Number(g("mac-stop")) || 0) / 100, view: g("mac-view").trim(), review_date: g("mac-review") || null };
+  }
+  function openMacroPropose() {
+    closeMacroModal();
+    var review = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    var el = document.createElement("div");
+    el.className = "modal"; el.id = "macro-modal";
+    el.innerHTML = '<div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="mac-title">' +
+      '<h2 id="mac-title">Propose a macro position</h2>' +
+      '<p class="muted small">' + (isAdmin() ? "It is saved as a proposal. Open it from the list once the committee agrees." : "The Fund Manager opens it at the current price once the committee agrees.") + "</p>" +
+      '<div class="field"><label for="mac-inst">Instrument</label><select id="mac-inst">' + macroList().map(function (i) {
+        var px = macroPrice(i);
+        return '<option value="' + esc(i.code) + '">' + esc(i.name) + (px ? " · " + fmtMacroPx(i.code, px) : "") + "</option>"; }).join("") + "</select></div>" +
+      '<div class="field"><span class="field-label">Direction</span><label class="choice"><input type="radio" name="mac-dir" value="long" checked> Long: it gains if the price rises</label>' +
+        '<label class="choice"><input type="radio" name="mac-dir" value="short" id="mac-short"> Short: it gains if the price falls</label></div>' +
+      '<div class="field"><label for="mac-size">Size (face value, A$)</label><input id="mac-size" type="number" min="0" step="500" inputmode="numeric" placeholder="For example 10000"></div>' +
+      '<div class="field"><label for="mac-stop">Stop, % move against the position</label><input id="mac-stop" type="number" min="0.1" max="50" step="0.5" inputmode="decimal" value="5"></div>' +
+      '<div class="field"><label for="mac-review">Review by</label><input id="mac-review" type="date" value="' + review + '"></div>' +
+      '<div class="field"><label for="mac-view">The view: what you expect and why</label><textarea id="mac-view" rows="4" placeholder="For example: the RBA holds rates higher than the market expects, so bond prices fall."></textarea></div>' +
+      '<p class="small" id="mac-calc"></p><ul class="issues" id="mac-issues"></ul>' +
+      '<div class="modal-actions"><button type="button" class="btn secondary" data-action="macro-cancel">Cancel</button><button type="button" class="btn" data-action="macro-save" disabled>Send proposal</button></div></div>';
+    document.body.appendChild(el);
+    el.addEventListener("click", function (e) { if (e.target === el) closeMacroModal(); });
+    renderMacroCalc();
+    $("#mac-size").focus();
+  }
+  function renderMacroCalc(src) {
+    if (!$("#mac-calc")) return;
+    var m = macroForm(), inst = macroInst(m.instrument), book = macroBook(), short = $("#mac-short");
+    if (short) {
+      short.disabled = !(inst && inst.shortMax > 0);
+      if (short.disabled && short.checked) { document.querySelector('input[name="mac-dir"][value="long"]').checked = true; m.direction = "long"; }
+    }
+    // Suggest the widest stop that keeps the loss within the limit when the size changes.
+    if (src && src.id === "mac-size" && m.notional > 0) {
+      var maxStop = Math.floor(book.fund * ((CFG.MACRO_LIMITS || {}).MAX_LOSS || 0.01) / m.notional * 1000) / 10;
+      if (m.stop_pct * 100 > maxStop) { $("#mac-stop").value = Math.max(0.1, Math.min(10, maxStop)); m.stop_pct = Number($("#mac-stop").value) / 100; }
+    }
+    var issues = macroIssues(m, book);
+    if (!m.view && !issues.length) issues.push("Write the view behind the position.");
+    var px = inst ? macroPrice(inst) : 0;
+    $("#mac-calc").textContent = inst && m.notional > 0 && px ? (m.direction === "long" ? "Long " : "Short ") + whole(m.notional) + " of " + inst.name + " at about " + fmtMacroPx(inst.code, px) + " is " + fmtPct(m.notional / book.fund) + " of the fund. " +
+      (m.stop_pct > 0 ? "The stop is at " + fmtMacroPx(inst.code, px * (1 - (m.direction === "long" ? 1 : -1) * m.stop_pct)) + ", where it would lose about " + whole(m.notional * m.stop_pct) + " (" + fmtPct(m.notional * m.stop_pct / book.fund, 2) + " of the fund)." : "") +
+      (inst.note ? " " + inst.note + "." : "") : (inst && inst.note ? inst.note + "." : "");
+    $("#mac-issues").innerHTML = (m.notional > 0 ? issues : []).map(function (i) { return "<li>" + esc(i) + "</li>"; }).join("");
+    var btn = $('[data-action="macro-save"]'); if (btn) btn.disabled = issues.length > 0;
+  }
+  function saveMacroPropose() {
+    var m = macroForm(), issues = macroIssues(m, macroBook());
+    if (issues.length || !m.view) return;
+    var btn = $('[data-action="macro-save"]'); if (btn) btn.disabled = true;
+    store.proposeMacro({ instrument: m.instrument, direction: m.direction, notional: round2(m.notional), stop_pct: m.stop_pct, view: m.view, review_date: m.review_date })
+      .then(function () { return store.listMacro(); })
+      .then(function (l) { state.macro = l; closeMacroModal(); render(); toast("Macro proposal sent"); })
+      .catch(function (e) { if (btn) btn.disabled = false; toast("Not sent: " + e.message); });
+  }
+  function approveMacro(id) {
+    var x = state.macro.filter(function (r) { return r.id === id && r.status === "pending"; })[0];
+    if (!x) return;
+    var inst = macroInst(x.instrument), px = macroPrice(inst), issues = macroIssues(x, macroBook());
+    if (issues.length) return toast("Cannot open: " + issues[0]);
+    confirmBox("Open this position?", (x.direction === "long" ? "Long " : "Short ") + whole(x.notional) + " of " + inst.name + " at " + fmtMacroPx(x.instrument, px) + ", proposed by " + (x.proposer_name || "an analyst") + ". The stop is " + fmtPct(x.stop_pct, 1) + " away.", "Open position").then(function (ok) {
+      if (!ok) return;
+      store.approveMacro(id, px).then(function () { return store.listMacro(); }).then(function (l) { state.macro = l; render(); toast("Macro position opened at " + fmtMacroPx(x.instrument, px)); })
+        .catch(function (e) { toast("Not opened: " + e.message); });
+    });
+  }
+  function rejectMacro(id) {
+    var x = state.macro.filter(function (r) { return r.id === id && r.status === "pending"; })[0];
+    if (!x) return;
+    var admin = isAdmin();
+    confirmBox(admin ? "Reject this proposal?" : "Withdraw your proposal?", (x.direction === "long" ? "Long " : "Short ") + macroName(x.instrument) + ", " + whole(x.notional) + ". Nothing is opened.", admin ? "Reject" : "Withdraw", true).then(function (ok) {
+      if (!ok) return;
+      store.rejectMacro(id).then(function () { return store.listMacro(); }).then(function (l) { state.macro = l; render(); toast(admin ? "Proposal rejected" : "Proposal withdrawn"); })
+        .catch(function (e) { toast("Not changed: " + e.message); });
+    });
+  }
+  function openMacroClose(id) {
+    var x = macroBook().open.filter(function (r) { return r.id === id; })[0];
+    if (!x) return;
+    if (!(x.px > 0)) return toast("There is no price for " + macroName(x.instrument) + " right now.");
+    closeMacroModal();
+    var reasons = ["The view played out", "Hit the stop", "Review date reached", "The view has changed"];
+    var pick = x.stopHit ? 1 : x.reviewDue ? 2 : 0;
+    var el = document.createElement("div");
+    el.className = "modal"; el.id = "macro-modal";
+    el.innerHTML = '<div class="modal-box wide" role="dialog" aria-modal="true" aria-labelledby="macc-title"><h2 id="macc-title">Close ' + (x.direction === "long" ? "long " : "short ") + esc(macroName(x.instrument)) + "</h2>" +
+      '<p class="muted">' + whole(x.notional) + " opened at " + fmtMacroPx(x.instrument, x.entry_price) + ", now " + fmtMacroPx(x.instrument, x.px) + '. Closing it adds <b class="' + signClass(x.pnl) + '">' + fmtMoney(x.pnl) + "</b> to the fund's cash and puts it on the permanent record.</p>" +
+      '<div class="field"><label for="macc-reason">Why</label><select id="macc-reason">' + reasons.map(function (r, i) { return "<option" + (i === pick ? " selected" : "") + ">" + r + "</option>"; }).join("") + "</select></div>" +
+      '<div class="modal-actions"><button type="button" class="btn secondary" data-action="macro-cancel">Cancel</button><button type="button" class="btn" data-action="macro-close-save" data-id="' + esc(x.id) + '">Close position</button></div></div>';
+    document.body.appendChild(el);
+    el.addEventListener("click", function (e) { if (e.target === el) closeMacroModal(); });
+  }
+  function saveMacroClose(id) {
+    var x = macroBook().open.filter(function (r) { return r.id === id; })[0];
+    if (!x) return;
+    var btn = $('[data-action="macro-close-save"]'); if (btn) btn.disabled = true;
+    store.closeMacro(id, x.px, ($("#macc-reason") || {}).value || "")
+      .then(function () { return Promise.all([store.listMacro(), store.listTrades()]); })
+      .then(function (r) { state.macro = r[0]; state.trades = r[1]; closeMacroModal(); render(); toast("Position closed: " + (x.pnl >= 0 ? "gain of " : "loss of ") + fmtMoney(Math.abs(x.pnl))); })
+      .catch(function (e) { if (btn) btn.disabled = false; toast("Not closed: " + e.message); });
+  }
+
   // ---------- recent activity ----------
   function ago(iso) {
     var s = (Date.now() - new Date(iso).getTime()) / 1000;
@@ -2959,12 +3309,17 @@
     state.trades.forEach(function (t) {
       if (t.type === "buy" || t.type === "sell") ev.push({ at: t.created_at, kind: t.type, title: (t.type === "buy" ? "Bought " : "Sold ") + fmtQty(t.quantity) + " " + t.code, sub: "at " + fmtPrice(t.price) + " · " + fmtMoney(t.quantity * t.price), who: t.trader_name, code: t.code });
       else if (t.type === "dividend") ev.push({ at: t.created_at, kind: "div", title: "Dividend from " + (t.code || "a holding"), sub: fmtMoney(t.cash_amount) + " added to cash", who: t.trader_name, code: t.code });
+      else if (t.type === "macro") ev.push({ at: t.created_at, kind: t.cash_amount >= 0 ? "ok" : "no", title: "Macro position closed: " + macroName(t.code), sub: (t.cash_amount >= 0 ? "Gain of " : "Loss of ") + fmtMoney(Math.abs(t.cash_amount)) + " to cash", who: t.trader_name });
       else if (t.type === "deposit") ev.push({ at: t.created_at, kind: "start", title: "Fund opened", sub: fmtMoney(t.cash_amount) + " starting capital" });
     });
     state.proposals.forEach(function (x) {
       var line = (x.side === "buy" ? "buy " : "sell ") + x.code;
       if (x.status === "pending") ev.push({ at: x.created_at, kind: "prop", title: "Proposal to " + line, sub: "Waiting for the Fund Manager", who: x.trader_name, code: x.code });
       else if (x.decided_at) ev.push({ at: x.decided_at, kind: x.status === "approved" ? "ok" : "no", title: "Proposal to " + line + " " + x.status, sub: "Proposed by " + (x.trader_name || "an analyst"), who: x.decided_name, code: x.code });
+    });
+    state.macro.forEach(function (x) {
+      if (x.status === "pending") ev.push({ at: x.created_at, kind: "prop", title: "Macro proposal: " + x.direction + " " + macroName(x.instrument), sub: fmtMoney(x.notional) + " · waiting for the Fund Manager", who: x.proposer_name });
+      else if (x.opened_at) ev.push({ at: x.opened_at, kind: "ok", title: "Macro position opened: " + x.direction + " " + macroName(x.instrument), sub: fmtMoney(x.notional) + " at " + fmtMacroPx(x.instrument, x.entry_price), who: x.decided_name });
     });
     state.orders.forEach(function (o) {
       ev.push({ at: o.created_at, kind: "wait", title: (o.kind === "market" ? "Order queued: " : "Limit order: ") + (o.side === "buy" ? "buy " : "sell ") + fmtQty(o.quantity) + " " + o.code, sub: o.kind === "market" ? "Fills at the next open" : "Waiting for " + fmtMoney(o.limit_price), who: o.trader_name, code: o.code });
@@ -3064,6 +3419,13 @@
     else if (a === "watch-cancel") closeWatch();
     else if (a === "watch-save") saveWatch();
     else if (a === "dividend-open") openDividend();
+    else if (a === "macro-open") openMacroPropose();
+    else if (a === "macro-cancel") closeMacroModal();
+    else if (a === "macro-save") saveMacroPropose();
+    else if (a === "macro-approve") approveMacro(Number(t.dataset.id));
+    else if (a === "macro-reject") rejectMacro(Number(t.dataset.id));
+    else if (a === "macro-close") openMacroClose(Number(t.dataset.id));
+    else if (a === "macro-close-save") saveMacroClose(Number(t.dataset.id));
     else if (a === "dividend-cancel") closeDividend();
     else if (a === "levels-cancel") closeLevels();
     else if (a === "levels-save") saveLevels();
@@ -3110,6 +3472,7 @@
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && crop) return closeCropper();
     if (e.key === "Escape" && $("#watch-modal")) return closeWatch();
+    if (e.key === "Escape" && $("#macro-modal")) return closeMacroModal();
     if (e.key !== "Enter") return;
     if (e.target.id === "watch-note") return saveWatch();
     var row = e.target.closest && e.target.closest("tr[data-code]");
@@ -3122,6 +3485,7 @@
     else if (id === "search") { state.search = e.target.value; $("#universe").innerHTML = universeRows(); }
     else if (id === "co-search") { state.coSearch = e.target.value; renderCompanyRows(); }
     else if (id === "div-cents" || id === "div-code" || id === "div-cash" || id === "div-reinvest") renderDividendCalc();
+    else if (/^mac-/.test(id)) renderMacroCalc(e.target);
     else if (id === "qty") { state.order.qty = e.target.value; renderCalc(); }
     else if (id === "amount") { state.order.amount = e.target.value; renderCalc(); }
     else if (id === "limit") { state.order.limit = e.target.value; renderCalc(); }
@@ -3130,6 +3494,7 @@
   });
 
   document.addEventListener("change", function (e) {
+    if (/^mac-/.test(e.target.id || "") || e.target.name === "mac-dir") renderMacroCalc(e.target);
     if (e.target.id === "sleeve") { state.order.sleeve = e.target.value; renderCalc(); }
     else if (e.target.id === "expiry") { state.order.expiry = e.target.value; }
     else if (e.target.id === "charter-check") { $('[data-action="agree-charter"]').disabled = !e.target.checked; }
